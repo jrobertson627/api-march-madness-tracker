@@ -21,6 +21,11 @@ try:  # optional: load a local .env during development
 except ImportError:
     pass
 
+# The scraper's versioned read-only interface (web-scraper TRACKER_INTERFACE.md). Every raw-data query reads these views,
+# never the scraper's tables, so a scraper migration cannot break the model. Moving to a new version is this one line,
+# after checking that the build is unchanged (docs/decisions.md, decision 29).
+TRACKER = "tracker_v2"
+
 _pool = None
 
 

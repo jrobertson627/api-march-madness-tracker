@@ -13,19 +13,19 @@ sys.path.insert(0, str(ROOT))
 
 import pandas as pd  # noqa: E402
 
-from data.db import get_pool, query  # noqa: E402
+from data.db import TRACKER, get_pool, query  # noqa: E402
 
 OUT = ROOT / "artifacts" / "models" / "team_names.csv"
 
 
 def main() -> None:
     rows = query(
-        """
-        SELECT s.canonical_source_path AS team, s.display_name,
+        f"""
+        SELECT s.school_path AS team, s.display_name,
                min(ss.ending_year) AS first_season, max(ss.ending_year) AS last_season
-        FROM schools s
-        JOIN school_seasons ss ON ss.school_id = s.id
-        GROUP BY s.canonical_source_path, s.display_name
+        FROM {TRACKER}.schools s
+        JOIN {TRACKER}.seasons ss ON ss.school_path = s.school_path
+        GROUP BY s.school_path, s.display_name
         ORDER BY s.display_name
         """
     )

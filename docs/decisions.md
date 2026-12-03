@@ -243,3 +243,91 @@ field is set. Now such a season has no cutoff and no seeds, its weekly grid ends
 for it. This replaces an assumption in the Phase 6 design, that a Monday run would miss Sunday's games: a team_asof row includes games on its as-of date, so the
 Sunday row already has them. `through` drops games after a date, for a run that should leave out a day still in progress. Gives up: a snapshot dated on a day whose
 games were only partly in the database is not repeatable, so the refresh should use a `through` of the day before the run.
+
+# 2027 readiness decisions
+
+## 29. Data source for 2026-27: the cbb-web-scraper Supabase project, read through `tracker_v2` (2026-12-03, draft)
+
+Chosen: keep the Supabase project `cbb-web-scraper` as the only database, and move the API's raw-table queries onto the scraper's
+`tracker_v2` views before the weekly refresh work. No database moves.
+
+What was found (read-only checks on 2026-12-03):
+- There is no Render PostgreSQL instance in the Render account. The 2022–2026 data and every published snapshot live in
+  `cbb-web-scraper`: `crawl_scope` is `full` for 2022–2026 (recorded 2026-11-03), 365 school seasons per year, 5,962–6,298
+  box scores per season, and `predictions.snapshots` holds the Selection Sunday snapshots for 2022–2025 and two for 2026.
+  The other Supabase project (created 2026-09-27, now paused) predates the full crawl and is not a source.
+- Both `DATABASE_URL` (the `api_reader` role, Render) and `PUBLISH_DATABASE_URL` (the publisher, local) point at this project;
+  `predictions` and the scraper's `public` tables share it.
+- `tracker_v1` and `tracker_v2` exist and `tracker_readonly` can read both. `api_reader` reads six `public` tables directly
+  (migration 002: `schools`, `school_seasons`, `team_seasons`, `team_season_stats`, `game_teams`, `games`); the feature and
+  snapshot builds run with the publisher's owner credentials and also read `game_log_rows`, `team_game_stats`,
+  `player_game_stats` and `player_season_stats`.
+
+Why `tracker_v2` and not the tables: the scraper treats its tables as private and may change them in any migration; the
+views are frozen per version and checked in CI. The 2027 season will be crawled and refreshed while the model runs, so
+`season_completeness` and `crawl_scope` (only in the views) are also what a weekly refresh needs to know a week is whole.
+Gives up: a one-time port of every query, and database ids (`g.id`, `gt.id`, `player_id`) as join and group keys.
+Revisit if: a column the model needs is not in the views (then ask for `tracker_v3`, do not read the table).
+
+### Mapping
+
+| API query (file) | Raw source | `tracker_v2` | Status |
+| --- | --- | --- | --- |
+| team list, team stats (`data/teams.py`) | `schools`, `school_seasons`, `team_seasons` (`ncaa_seed`, `conference_name`, `wins`, `losses`, `sos`, `off_rtg`, `def_rtg`), `team_season_stats` (`fg`, `fga`, `fg3`, `fta`, `tov`, `trb`; `side`) | `schools` + `seasons` (all present), `season_team_stats` | clean; `display_name` comes from `schools` joined on `school_path` |
+| recent form (`data/teams.py`) | `game_teams` self-join on `id <> id`, `games` (`game_status`, `game_date`) | `game_teams` on `game_path`, `side <> side`; `games` | clean, join key changes |
+| box games (`features.load_box_games`, `snapshots` box loader) | `games` (`id`, `canonical_box_score_path`, `game_date`, `neutral_site`, `overtimes`, `game_status`), `game_teams` (`id`, `team_source_path`, `team_name`, `final_score`, `side`), `team_game_stats` (14 `STAT_COLS`, via `game_team_id`) | `games`, `game_teams` (`team_path`), `team_game_stats` on (`game_path`, `side`) | clean; `game_id` becomes `game_path` (also the sort tiebreak in `snapshots.py`) |
+| game logs (`features.load_game_facts`, `snapshots` tournament/schedule loaders) | `game_log_rows` (`opponent_school_path`, `game_date`, `location`, `game_type`, `overtimes`, `team_score`, `opponent_score`, `game_status`, `canonical_box_score_path`) | `game_log_rows` (`school_path`, `ending_year` inline; `game_path`) | clean; drops two joins. The `EXISTS` box-score check becomes a join to `games` on `game_path` |
+| player games (`snapshots`) | `player_game_stats` (`player_id`, `player_name`, `starter`, `minutes`, `pts`, `STAT_COLS`) | `player_game_stats` (`player_path`, `side`) | **key change**: `player_id` (int) is not exposed; use `player_path`, falling back to `name:` as today |
+| player seasons (`snapshots.load_player_seasons`) | `player_season_stats` (`player_id`, `player_name`, `games`, `games_started`, `minutes`, `pts`, `trb`, `ast`, `advanced`) | `season_player_stats` (`player_path`) | **key change**, same as above; prior-season join moves from `player_id` to `player_path` |
+| team meta (`snapshots.load_team_meta`, `scripts/build_features.py`, `scripts/build_snapshots.py`) | `team_seasons` (`coach_name`, `ncaa_seed`, `ncaa_region`, `conference_name`) | `seasons` | clean |
+
+Nothing the model reads is missing. The work is mechanical except the player key: `player_id` must become `player_path` in
+`snapshots.py` (`player_key`, prior-season merge) and the docstring that says ~4% of rows have no id. New in the views and
+worth using: `seasons.coverage_status`, `season_completeness.state`, `crawl_scope`, `value_states`.
+
+Ported (2026-12-03): every raw-data query in `data/` and `scripts/` reads `{TRACKER}` views (`data.db.TRACKER =
+"tracker_v2"`); `player_id` in the frames now holds `player_path` (1:1 with the old ids: 12,097 players, no null paths).
+Checked against the old queries on the same database:
+- `/teams` and `/teams/<id>`: every 2022–2026 tournament team returns the same result.
+- `build_features.py` (2022–2026, weekly, game mode): same rows, keys and order in `team_asof` (55,450) and `matchups`
+  (26,587); every value equal except `returning_bpm_wavg` and its matchup columns, which differ in the last float digit
+  (max relative 1.6e-14) because players are now summed in path order. The matrix file's hash therefore changes once,
+  which only means fit-cache misses and a new hash on the next model card.
+- `load_team_meta` keeps only parsed seasons (`season_completeness.season_parsed`), as the old inner join on
+  `team_seasons` did; the views LEFT JOIN it.
+
+Deploy order (each step changes production, so each is run by hand):
+1. Apply `migrations/004_api_reader_tracker_v2.sql` (gives `api_reader` the `tracker_v2` views). Applied 2026-12-03.
+2. Deploy the code; run `scripts/check_readonly_url.py` with the `api_reader` URL and hit `/teams`.
+3. Apply `migrations/005_api_reader_revoke_public.sql` (takes back migration 002's six table grants).
+The feature and snapshot builds never worked as `api_reader` (it cannot read `game_log_rows`, `team_game_stats` or the
+player tables) and run with `PUBLISH_DATABASE_URL`; after step 1 they could run read-only as `api_reader`.
+
+### Scraper state (web-scraper #44, #45, #46)
+
+All three issues are still open, but the work they describe has run: 34,964 crawl jobs, all `parsed`, last update
+2026-11-10. Left:
+- #44, #45: record the real counts on the issues and close them.
+- 2023: nine seasons are `in_progress` with 14 linked box scores that have no crawl job; enqueue or mark them, so every
+  2022–2026 season is `complete` or `unavailable`.
+- #46: run `npm run reconcile`, archive the report, close.
+- 2027: 365 `school_seasons` rows exist but none is parsed. The worker is configured for `TARGET_FINAL_ENDING_YEAR=2026`;
+  the in-season refresh (current season, weekly re-crawl of season pages, game logs and new box scores) is the next
+  scraper task, and the tracker should only build a week whose seasons are settled.
+
+### Supabase plan
+
+Measured: database 2.5 GB (scraper `public` 2.34 GB, of which `player_game_stats` 1.08 GB; `predictions` 170 MB for six
+snapshots, about 28 MB each). That is past the free plan's 500 MB, so the project is on a paid plan; confirm in the dashboard
+that it is Pro (8 GB disk included) and that disk autoscaling is on.
+
+Projected by the end of the 2027 tournament:
+- 2027 season data: about 470 MB (one fifth of the five-season `public` total).
+- Weekly re-crawl revisions: about 730 season and game-log pages a week for ~20 weeks, at roughly 17 KB per stored
+  revision, about 250 MB.
+- Predictions: weekly snapshots kept only as "Selection Sunday plus latest" add about 60 MB; keeping every weekly and daily
+  tournament snapshot (~40) would add about 1.1 GB.
+
+Total: about 3.3 GB with pruning, about 4.4 GB without, both inside Pro's 8 GB. Needed: stay on Pro through April 2027,
+prune in-season snapshots as `docs/operations.md` says, and set a usage alert at 6 GB. No plan change and no database
+move is needed.

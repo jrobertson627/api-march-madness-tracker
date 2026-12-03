@@ -132,6 +132,29 @@ class PlayerSnapshotTest(unittest.TestCase):
         self.assertAlmostEqual(r["returning_bpm_wavg"], 4.0)
         self.assertEqual(r["prior_season_available"], 1)
 
+    def test_player_paths_key_players_like_ids(self):
+        # tracker_v2 gives player_path strings, not database ids; a missing path still falls back to the name.
+        stay, transfer = "www.sports-reference.com/cbb/players/stay-1.html", "www.sports-reference.com/cbb/players/transfer-1.html"
+        pg = pd.DataFrame(
+            [
+                self._pg("2024-01-01", "a", stay, "Stay", 30, 10),
+                self._pg("2024-01-08", "a", stay, "Stay", 20, 6),
+                self._pg("2024-01-01", "a", transfer, "Transfer", 10, 4),
+                self._pg("2024-01-01", "a", None, "NoPath", 5, 2),
+            ]
+        )
+        prior = pd.DataFrame(
+            [
+                {"team": "a", "player_id": stay, "player_name": "Stay", "games": 30, "minutes": 600.0, "bpm": 4.0, "ws": 3.0, "per": 20.0, "usg_pct": 20.0},
+                {"team": "z", "player_id": transfer, "player_name": "Transfer", "games": 30, "minutes": 300.0, "bpm": 2.0, "ws": 2.0, "per": 15.0, "usg_pct": 18.0},
+            ]
+        )
+        p = compute_player_snapshots(pg, 2024, "2024-03-17", prior).set_index("player_name")
+        self.assertEqual(p.loc["Stay", "games"], 2)
+        self.assertEqual(p.loc["Stay", "returning_same_team"], 1)
+        self.assertEqual(p.loc["Transfer", "prior_team"], "z")
+        self.assertEqual(p.loc["NoPath", "games"], 1)
+
     def test_no_prior_season_gives_nan_not_zero(self):
         pg = pd.DataFrame([self._pg("2024-01-01", "a", 1, "P", 30, 10)])
         p = compute_player_snapshots(pg, 2024, "2024-03-17", prior=None)

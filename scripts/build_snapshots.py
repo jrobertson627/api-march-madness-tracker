@@ -13,7 +13,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from data.db import get_pool, query  # noqa: E402
+from data.db import TRACKER, get_pool, query  # noqa: E402
 from data.snapshots import build_tournament_dataset  # noqa: E402
 
 OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "artifacts", "snapshots")
@@ -27,9 +27,8 @@ def main():
     seasons = args.seasons or [
         r["ending_year"]
         for r in query(
-            """SELECT DISTINCT ss.ending_year FROM team_seasons ts
-               JOIN school_seasons ss ON ss.id = ts.school_season_id
-               WHERE ts.ncaa_seed IS NOT NULL ORDER BY 1"""
+            f"""SELECT DISTINCT ss.ending_year FROM {TRACKER}.seasons ss
+               WHERE ss.ncaa_seed IS NOT NULL ORDER BY 1"""
         )
     ]
     print(f"building snapshots for seasons {seasons}")
