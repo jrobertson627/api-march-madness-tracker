@@ -17,7 +17,7 @@ import pandas as pd
 
 from data import asof as asof_mod
 from data import ratings
-from data.db import query
+from data.db import TRACKER, query
 from data.snapshots import (
     NCAA_ROUNDS,
     STAT_COLS,
@@ -178,15 +178,15 @@ def load_box_games(seasons) -> pd.DataFrame:
     opp = ", ".join(f"o.{c} AS o_{c}" for c in STAT_COLS)
     rows = query(
         f"""
-        SELECT g.id AS game_id, g.canonical_box_score_path AS box_path, g.game_date,
-               gt.team_source_path AS team, gt.team_name, gt.final_score AS pts_for,
-               op.team_source_path AS opp, op.final_score AS pts_against, {own}, {opp}
-        FROM games g
-        JOIN game_teams gt ON gt.game_id = g.id
-        JOIN game_teams op ON op.game_id = g.id AND op.id <> gt.id
-        JOIN team_game_stats t ON t.game_team_id = gt.id
-        JOIN team_game_stats o ON o.game_team_id = op.id
-        WHERE g.game_status = 'final' AND gt.team_source_path IS NOT NULL
+        SELECT g.game_path AS game_id, g.game_path AS box_path, g.game_date,
+               gt.team_path AS team, gt.team_name, gt.final_score AS pts_for,
+               op.team_path AS opp, op.final_score AS pts_against, {own}, {opp}
+        FROM {TRACKER}.games g
+        JOIN {TRACKER}.game_teams gt ON gt.game_path = g.game_path
+        JOIN {TRACKER}.game_teams op ON op.game_path = g.game_path AND op.side <> gt.side
+        JOIN {TRACKER}.team_game_stats t ON t.game_path = gt.game_path AND t.side = gt.side
+        JOIN {TRACKER}.team_game_stats o ON o.game_path = op.game_path AND o.side = op.side
+        WHERE g.game_status = 'final' AND gt.team_path IS NOT NULL
           AND g.game_date >= %s AND g.game_date < %s
         """,
         (season_start(seasons[0]), season_start(seasons[-1] + 1)),
@@ -210,15 +210,13 @@ def load_game_facts(seasons, box: pd.DataFrame | None = None) -> pd.DataFrame:
     for non-D1 opponents.
     """
     rows = query(
-        """
-        SELECT ss.ending_year AS season, s.canonical_source_path AS team,
+        f"""
+        SELECT glr.ending_year AS season, glr.school_path AS team,
                glr.opponent_school_path AS opp, glr.game_date, glr.location, glr.game_type,
                glr.overtimes, glr.team_score AS pts_for, glr.opponent_score AS pts_against,
-               glr.canonical_box_score_path AS box_path
-        FROM game_log_rows glr
-        JOIN school_seasons ss ON ss.id = glr.school_season_id
-        JOIN schools s ON s.id = ss.school_id
-        WHERE glr.game_status = 'final' AND ss.ending_year = ANY(%s)
+               glr.game_path AS box_path
+        FROM {TRACKER}.game_log_rows glr
+        WHERE glr.game_status = 'final' AND glr.ending_year = ANY(%s)
         """,
         (list(seasons),),
     )

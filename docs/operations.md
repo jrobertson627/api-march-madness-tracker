@@ -10,6 +10,7 @@ The model runs on your machine. The web service only reads published predictions
 | API (`app.py`, gunicorn) | Render | `DATABASE_URL`, read-only (`api_reader`) |
 | Backtest publisher (`scripts/publish_backtest.py`) | Your machine | `PUBLISH_DATABASE_URL`, can write |
 | Tables | Supabase, schema `predictions` | `migrations/001_predictions.sql`, `002_api_reader.sql`, `003_results_and_backtest.sql` |
+| Scraper data | Supabase, the scraper's `tracker_v2` views (read-only) | `004_api_reader_tracker_v2.sql`, then `005_api_reader_revoke_public.sql` after deploy (decision 29) |
 
 ## First-time setup
 

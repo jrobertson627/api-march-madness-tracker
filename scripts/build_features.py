@@ -20,7 +20,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from data.db import get_pool, query  # noqa: E402
+from data.db import TRACKER, get_pool, query  # noqa: E402
 from data.features import GAME_GROUPS, build_feature_matrix, column_dictionary  # noqa: E402
 
 OUT = ROOT / "artifacts" / "features"
@@ -29,12 +29,10 @@ OUT = ROOT / "artifacts" / "features"
 def season_srs(seasons) -> pd.DataFrame:
     """Season-level SRS. It includes tournament games, so it is only a sanity check."""
     rows = query(
-        """
-        SELECT s.canonical_source_path AS team, ss.ending_year AS season, ts.srs
-        FROM team_seasons ts
-        JOIN school_seasons ss ON ss.id = ts.school_season_id
-        JOIN schools s ON s.id = ss.school_id
-        WHERE ss.ending_year = ANY(%s)
+        f"""
+        SELECT ss.school_path AS team, ss.ending_year AS season, ss.srs
+        FROM {TRACKER}.seasons ss
+        WHERE ss.ending_year = ANY(%s) AND ss.srs IS NOT NULL
         """,
         (list(seasons),),
     )
