@@ -3,14 +3,14 @@
 Replaces the earlier hard-coded seed module; the function names and response
 shapes are unchanged so the API routes didn't need to change.
 
-Tables used: schools, school_seasons, team_seasons, team_season_stats
-(side = 'team' | 'opponent'), game_teams, games.
+Reads the scraper's tracker_v2 views (data.db.TRACKER): schools, seasons,
+season_team_stats (side = 'team' | 'opponent'), game_teams, games.
 
 Team ids are the Sports-Reference school slug (e.g. "michigan-state"), taken
-from schools.canonical_source_path.
+from schools.school_path.
 """
 
-from data.db import query
+from data.db import TRACKER, query
 
 SEASON = 2026  # season ending year
 
@@ -18,12 +18,12 @@ _PATH_PREFIX = "www.sports-reference.com/cbb/schools/"
 _PATH_SUFFIX = "/men"
 
 _TEAM_COLUMNS = """
-    split_part(s.canonical_source_path, '/', 4) AS id,
+    split_part(s.school_path, '/', 4) AS id,
     s.display_name AS name,
-    ts.ncaa_seed AS seed,
-    regexp_replace(ts.conference_name, ' MBB$', '') AS conference,
-    ts.wins,
-    ts.losses
+    ss.ncaa_seed AS seed,
+    regexp_replace(ss.conference_name, ' MBB$', '') AS conference,
+    ss.wins,
+    ss.losses
 """
 
 
@@ -49,11 +49,10 @@ def list_teams(season=SEASON):
     rows = query(
         f"""
         SELECT {_TEAM_COLUMNS}
-        FROM schools s
-        JOIN school_seasons ss ON ss.school_id = s.id AND ss.ending_year = %s
-        JOIN team_seasons ts ON ts.school_season_id = ss.id
-        WHERE ts.ncaa_seed IS NOT NULL
-        ORDER BY ts.ncaa_seed, s.display_name
+        FROM {TRACKER}.schools s
+        JOIN {TRACKER}.seasons ss ON ss.school_path = s.school_path AND ss.ending_year = %s
+        WHERE ss.ncaa_seed IS NOT NULL
+        ORDER BY ss.ncaa_seed, s.display_name
         """,
         (season,),
     )
@@ -64,16 +63,16 @@ def get_team_stats(team_id, season=SEASON):
     rows = query(
         f"""
         SELECT {_TEAM_COLUMNS},
-            ts.sos, ts.off_rtg, ts.def_rtg,
+            ss.sos, ss.off_rtg, ss.def_rtg,
             t.fg, t.fga, t.fg3, t.fta, t.tov, t.trb,
             o.trb AS opp_trb,
             (
                 SELECT avg(m.margin) FROM (
                     SELECT gt.final_score - opp.final_score AS margin
-                    FROM game_teams gt
-                    JOIN game_teams opp ON opp.game_id = gt.game_id AND opp.id <> gt.id
-                    JOIN games g ON g.id = gt.game_id
-                    WHERE gt.team_source_path = s.canonical_source_path
+                    FROM {TRACKER}.game_teams gt
+                    JOIN {TRACKER}.game_teams opp ON opp.game_path = gt.game_path AND opp.side <> gt.side
+                    JOIN {TRACKER}.games g ON g.game_path = gt.game_path
+                    WHERE gt.team_path = s.school_path
                       AND g.game_status = 'final'
                       AND g.game_date BETWEEN make_date(ss.ending_year - 1, 10, 1)
                                           AND make_date(ss.ending_year, 7, 1)
@@ -81,12 +80,13 @@ def get_team_stats(team_id, season=SEASON):
                     LIMIT 10
                 ) m
             ) AS recent_form
-        FROM schools s
-        JOIN school_seasons ss ON ss.school_id = s.id AND ss.ending_year = %s
-        JOIN team_seasons ts ON ts.school_season_id = ss.id
-        LEFT JOIN team_season_stats t ON t.school_season_id = ss.id AND t.side = 'team'
-        LEFT JOIN team_season_stats o ON o.school_season_id = ss.id AND o.side = 'opponent'
-        WHERE s.canonical_source_path = %s
+        FROM {TRACKER}.schools s
+        JOIN {TRACKER}.seasons ss ON ss.school_path = s.school_path AND ss.ending_year = %s
+        LEFT JOIN {TRACKER}.season_team_stats t
+            ON t.school_path = ss.school_path AND t.ending_year = ss.ending_year AND t.side = 'team'
+        LEFT JOIN {TRACKER}.season_team_stats o
+            ON o.school_path = ss.school_path AND o.ending_year = ss.ending_year AND o.side = 'opponent'
+        WHERE s.school_path = %s
         """,
         (season, f"{_PATH_PREFIX}{team_id}{_PATH_SUFFIX}"),
     )

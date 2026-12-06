@@ -26,7 +26,7 @@ import datetime as dt
 import numpy as np
 import pandas as pd
 
-from data.db import query
+from data.db import TRACKER, query
 
 STAT_COLS = ["fg", "fga", "fg3", "fg3a", "ft", "fta", "orb", "drb", "trb", "ast", "stl", "blk", "tov", "pf"]
 PLAYER_COUNT_COLS = ["minutes", "pts", *STAT_COLS]
@@ -74,18 +74,16 @@ def load_tournament_games(seasons) -> pd.DataFrame:
     class balance does not depend on seed or home/away ordering.
     """
     rows = query(
-        """
-        SELECT ss.ending_year AS season,
-               s.canonical_source_path AS team,
+        f"""
+        SELECT glr.ending_year AS season,
+               glr.school_path AS team,
                glr.opponent_school_path AS opp,
                glr.game_date, glr.game_type,
                glr.team_score, glr.opponent_score, glr.overtimes,
-               EXISTS (SELECT 1 FROM games g
-                       WHERE g.canonical_box_score_path = glr.canonical_box_score_path) AS has_box_score
-        FROM game_log_rows glr
-        JOIN school_seasons ss ON ss.id = glr.school_season_id
-        JOIN schools s ON s.id = ss.school_id
-        WHERE glr.game_type = ANY(%s) AND glr.game_status = 'final' AND ss.ending_year = ANY(%s)
+               EXISTS (SELECT 1 FROM {TRACKER}.games g
+                       WHERE g.game_path = glr.game_path) AS has_box_score
+        FROM {TRACKER}.game_log_rows glr
+        WHERE glr.game_type = ANY(%s) AND glr.game_status = 'final' AND glr.ending_year = ANY(%s)
         """,
         (list(NCAA_ROUNDS), list(seasons)),
     )
@@ -127,17 +125,17 @@ def load_team_games(season: int, through) -> pd.DataFrame:
     opp = ", ".join(f"o.{c} AS o_{c}" for c in STAT_COLS)
     rows = query(
         f"""
-        SELECT g.id AS game_id, g.game_date, g.neutral_site, g.overtimes,
-               gt.team_source_path AS team, gt.team_name, gt.side,
-               gt.final_score AS pts_for, op.team_source_path AS opp, op.final_score AS pts_against,
+        SELECT g.game_path AS game_id, g.game_date, g.neutral_site, g.overtimes,
+               gt.team_path AS team, gt.team_name, gt.side,
+               gt.final_score AS pts_for, op.team_path AS opp, op.final_score AS pts_against,
                {own}, {opp}
-        FROM games g
-        JOIN game_teams gt ON gt.game_id = g.id
-        JOIN game_teams op ON op.game_id = g.id AND op.id <> gt.id
-        JOIN team_game_stats t ON t.game_team_id = gt.id
-        JOIN team_game_stats o ON o.game_team_id = op.id
+        FROM {TRACKER}.games g
+        JOIN {TRACKER}.game_teams gt ON gt.game_path = g.game_path
+        JOIN {TRACKER}.game_teams op ON op.game_path = g.game_path AND op.side <> gt.side
+        JOIN {TRACKER}.team_game_stats t ON t.game_path = gt.game_path AND t.side = gt.side
+        JOIN {TRACKER}.team_game_stats o ON o.game_path = op.game_path AND o.side = op.side
         WHERE g.game_status = 'final'
-          AND gt.team_source_path IS NOT NULL
+          AND gt.team_path IS NOT NULL
           AND g.game_date >= %s AND g.game_date <= %s
         """,
         (season_start(season), pd.Timestamp(through).date()),
@@ -156,13 +154,13 @@ def load_player_games(season: int, through) -> pd.DataFrame:
     cols = ", ".join(f"p.{c}" for c in PLAYER_COUNT_COLS)
     rows = query(
         f"""
-        SELECT g.game_date, gt.team_source_path AS team,
-               p.player_id, p.player_name, p.starter, {cols}
-        FROM player_game_stats p
-        JOIN game_teams gt ON gt.id = p.game_team_id
-        JOIN games g ON g.id = gt.game_id
+        SELECT g.game_date, gt.team_path AS team,
+               p.player_path AS player_id, p.player_name, p.starter, {cols}
+        FROM {TRACKER}.player_game_stats p
+        JOIN {TRACKER}.game_teams gt ON gt.game_path = p.game_path AND gt.side = p.side
+        JOIN {TRACKER}.games g ON g.game_path = p.game_path
         WHERE g.game_status = 'final'
-          AND gt.team_source_path IS NOT NULL
+          AND gt.team_path IS NOT NULL
           AND g.game_date >= %s AND g.game_date <= %s
         """,
         (season_start(season), pd.Timestamp(through).date()),
@@ -180,13 +178,11 @@ def load_player_games(season: int, through) -> pd.DataFrame:
 def load_player_seasons(season: int) -> pd.DataFrame:
     """Final player season stats for a COMPLETED season (use only as prior-season data)."""
     rows = query(
-        """
-        SELECT s.canonical_source_path AS team, p.player_id, p.player_name,
+        f"""
+        SELECT p.school_path AS team, p.player_path AS player_id, p.player_name,
                p.games, p.games_started, p.minutes, p.pts, p.trb, p.ast, p.advanced
-        FROM player_season_stats p
-        JOIN school_seasons ss ON ss.id = p.school_season_id
-        JOIN schools s ON s.id = ss.school_id
-        WHERE ss.ending_year = %s
+        FROM {TRACKER}.season_player_stats p
+        WHERE p.ending_year = %s
         """,
         (season,),
     )
@@ -203,15 +199,15 @@ def load_player_seasons(season: int) -> pd.DataFrame:
 
 def load_team_meta(seasons) -> pd.DataFrame:
     rows = query(
-        """
-        SELECT s.canonical_source_path AS team, ss.ending_year AS season,
+        f"""
+        SELECT s.school_path AS team, ss.ending_year AS season,
                s.display_name AS team_name,
-               regexp_replace(ts.conference_name, ' MBB$', '') AS conference,
-               ts.coach_name, ts.ncaa_seed, ts.ncaa_region
-        FROM team_seasons ts
-        JOIN school_seasons ss ON ss.id = ts.school_season_id
-        JOIN schools s ON s.id = ss.school_id
-        WHERE ss.ending_year = ANY(%s)
+               regexp_replace(ss.conference_name, ' MBB$', '') AS conference,
+               ss.coach_name, ss.ncaa_seed, ss.ncaa_region
+        FROM {TRACKER}.seasons ss
+        JOIN {TRACKER}.schools s ON s.school_path = ss.school_path
+        JOIN {TRACKER}.season_completeness c ON c.school_path = ss.school_path AND c.ending_year = ss.ending_year
+        WHERE ss.ending_year = ANY(%s) AND c.season_parsed
         """,
         (list(seasons),),
     )
@@ -225,13 +221,11 @@ def load_schedule(season: int, through) -> pd.DataFrame:
     have scores here, so record/margin/form/SOS are computed from this table.
     """
     rows = query(
-        """
-        SELECT s.canonical_source_path AS team, glr.opponent_school_path AS opp, glr.game_date,
+        f"""
+        SELECT glr.school_path AS team, glr.opponent_school_path AS opp, glr.game_date,
                glr.team_score AS pts_for, glr.opponent_score AS pts_against
-        FROM game_log_rows glr
-        JOIN school_seasons ss ON ss.id = glr.school_season_id
-        JOIN schools s ON s.id = ss.school_id
-        WHERE ss.ending_year = %s AND glr.game_status = 'final' AND glr.game_date <= %s
+        FROM {TRACKER}.game_log_rows glr
+        WHERE glr.ending_year = %s AND glr.game_status = 'final' AND glr.game_date <= %s
         """,
         (season, pd.Timestamp(through).date()),
     )
@@ -351,15 +345,16 @@ def compute_player_snapshots(player_games: pd.DataFrame, season: int, as_of, pri
     """Per-player season-to-date line using games <= as_of, plus prior-season carry-over.
 
     `prior` is the previous (completed) season's player_season_stats frame, or
-    None/empty when that season isn't in the database. Players without a
-    player_id (~4% of box score rows) are keyed by name.
+    None/empty when that season isn't in the database. `player_id` is the
+    player's Sports-Reference path (tracker_v2 `player_path`); box score rows
+    without one (~5%) are keyed by name.
     """
     as_of = pd.Timestamp(as_of)
     df = player_games[(player_games["season"] == season) & (player_games["game_date"] <= as_of)].copy()
     if df.empty:
         return pd.DataFrame()
 
-    df["player_key"] = df["player_id"].astype("Int64").astype("string").fillna("name:" + df["player_name"].astype("string"))
+    df["player_key"] = df["player_id"].astype("string").fillna("name:" + df["player_name"].astype("string"))
     g = df.groupby(["team", "player_key"])
     p = g[PLAYER_COUNT_COLS].sum()
     p["player_id"] = g["player_id"].first()

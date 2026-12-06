@@ -49,8 +49,8 @@ A full build takes about two minutes, most of it loading from the database.
 1. A feature dated `as_of` includes games with `game_date <= as_of`. A row's own game is always later.
 2. Every compute function filters by date itself, so passing it too much data cannot leak.
 3. The build asserts that each `team_asof` row's `max_input_date <= as_of` and that each matchup's `as_of < game_date`.
-4. Season totals are never features: `team_seasons` (srs, sos, off_rtg, def_rtg, record) and `player_season_stats`
-   include tournament games. Season SRS is used only as a sanity check in the report.
+4. Season totals are never features: `tracker_v2.seasons` (srs, sos, off_rtg, def_rtg, record) and
+   `tracker_v2.season_player_stats` include tournament games. Season SRS is used only as a sanity check in the report.
 5. Prior-season data (Elo carry-over, returning players) is allowed because it is complete before the season starts.
 6. `seed` is NaN before Selection Sunday. Conference and coach are season-level labels treated as fixed.
 
