@@ -296,10 +296,12 @@ Checked against the old queries on the same database:
 - `load_team_meta` keeps only parsed seasons (`season_completeness.season_parsed`), as the old inner join on
   `team_seasons` did; the views LEFT JOIN it.
 
-Deploy order (each step changes production, so each is run by hand):
+Deploy order (each step changes production, so each is run by hand). All three are done:
 1. Apply `migrations/004_api_reader_tracker_v2.sql` (gives `api_reader` the `tracker_v2` views). Applied 2026-12-03.
-2. Deploy the code; run `scripts/check_readonly_url.py` with the `api_reader` URL and hit `/teams`.
-3. Apply `migrations/005_api_reader_revoke_public.sql` (takes back migration 002's six table grants).
+2. Deploy the code; run `scripts/check_readonly_url.py` with the `api_reader` URL and hit `/teams`. Deployed 2026-12-05
+   (PR #12, `a0ba987`); `/teams` for 2022–2026 and the team stats pages checked returned the same JSON as before.
+3. Apply `migrations/005_api_reader_revoke_public.sql` (takes back migration 002's six table grants). Applied
+   2026-12-05; `api_reader` now has `SELECT` only on `predictions` and `tracker_v2`.
 The feature and snapshot builds never worked as `api_reader` (it cannot read `game_log_rows`, `team_game_stats` or the
 player tables) and run with `PUBLISH_DATABASE_URL`; after step 1 they could run read-only as `api_reader`.
 
